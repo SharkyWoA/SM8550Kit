@@ -96,6 +96,8 @@ def main() -> int:
         "MmMapIoSpace,MmUnmapIoSpace,KeStallExecutionProcessor,KeDelayExecutionThread,"
         "KeWaitForSingleObject,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
         "KeAcquireSpinLockRaiseToDpc,KeReleaseSpinLock,KeQueryPerformanceCounter,"
+        "KeInitializeDpc,KeInsertQueueDpc,IoConnectInterruptEx,IoDisconnectInterruptEx,"
+        "IoAllocateWorkItem,IoFreeWorkItem,IoQueueWorkItem,"
         "PsCreateSystemThread,PsTerminateSystemThread,ObReferenceObjectByHandle,"
         "ObfDereferenceObject,IoCreateDevice,IoDeleteDevice,IoCreateSymbolicLink,"
         "IoDeleteSymbolicLink,IoAttachDeviceToDeviceStack,IoDetachDevice,"
