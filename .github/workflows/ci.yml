@@ -1,0 +1,10 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18 osslsigncode
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror tests/test_smmu_host.c -o /tmp/test_smmu && /tmp/test_smmu
+      - run: WIN_CC=clang-18 WIN_LLD=lld-link-18 WIN_DLLTOOL=llvm-dlltool-18 python3 tools/win_arm64_build.py --name SmokeTest --src tests/smoke_drv.c --out-dir /tmp/smoke_out
