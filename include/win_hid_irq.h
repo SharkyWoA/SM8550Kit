@@ -91,8 +91,11 @@ static inline VOID IoMarkIrpPending(PIRP Irp) {
     IoGetCurrentIrpStackLocation(Irp)->Control |= 0x01; /* SL_PENDING_RETURNED */
 }
 
+#define HID_READ_QUEUE_CAP 4U
+
 typedef struct {
-    PIRP Irp;
+    PIRP    Irps[HID_READ_QUEUE_CAP];
+    ULONG   Count;
     BOOLEAN Active;
 } HID_READ_SLOT;
 
@@ -105,7 +108,17 @@ static inline VOID hid_complete_irp(PIRP Irp, NTSTATUS Status, ULONG_PTR Informa
 static inline VOID hid_cancel_read(PDEVICE_OBJECT Device, PIRP Irp) {
     (void)Device;
     HID_READ_SLOT *slot = (HID_READ_SLOT *)Irp->Tail.DriverContext[0];
-    slot->Irp = NULL;
+    if (slot) {
+        for (ULONG i = 0; i < slot->Count; ++i) {
+            if (slot->Irps[i] == Irp) {
+                for (ULONG j = i + 1; j < slot->Count; ++j)
+                    slot->Irps[j - 1] = slot->Irps[j];
+                slot->Count--;
+                slot->Irps[slot->Count] = NULL;
+                break;
+            }
+        }
+    }
     IoReleaseCancelSpinLock(Irp->CancelIrql);
     hid_complete_irp(Irp, STATUS_CANCELLED, 0);
 }
@@ -118,13 +131,13 @@ static inline NTSTATUS hid_queue_read(HID_READ_SLOT *slot, PIRP irp) {
         status = STATUS_DEVICE_NOT_READY;
     } else if (irp->Cancel) {
         status = STATUS_CANCELLED;
-    } else if (slot->Irp) {
+    } else if (slot->Count >= HID_READ_QUEUE_CAP) {
         status = STATUS_DEVICE_BUSY;
     } else {
         IoMarkIrpPending(irp);
         irp->Tail.DriverContext[0] = slot;
         irp->CancelRoutine = (PVOID)hid_cancel_read;
-        slot->Irp = irp;
+        slot->Irps[slot->Count++] = irp;
         status = STATUS_PENDING;
     }
     IoReleaseCancelSpinLock(irql);
@@ -138,13 +151,23 @@ static inline PIRP hid_take_read(HID_READ_SLOT *slot, BOOLEAN stop) {
     IoAcquireCancelSpinLock(&irql);
     if (stop)
         slot->Active = FALSE;
-    PIRP irp = slot->Irp;
-    if (irp) {
+    PIRP irp = NULL;
+    if (slot->Count > 0) {
+        irp = slot->Irps[0];
+        for (ULONG j = 1; j < slot->Count; ++j)
+            slot->Irps[j - 1] = slot->Irps[j];
+        slot->Count--;
+        slot->Irps[slot->Count] = NULL;
         irp->CancelRoutine = NULL;
-        slot->Irp = NULL;
     }
     IoReleaseCancelSpinLock(irql);
     return irp;
+}
+
+static inline VOID hid_stop_reads(HID_READ_SLOT *slot, NTSTATUS status) {
+    PIRP irp;
+    while ((irp = hid_take_read(slot, TRUE)) != NULL)
+        hid_complete_irp(irp, status, 0);
 }
 
 static inline VOID hid_enable_read(HID_READ_SLOT *slot) {
@@ -152,6 +175,18 @@ static inline VOID hid_enable_read(HID_READ_SLOT *slot) {
     IoAcquireCancelSpinLock(&irql);
     slot->Active = TRUE;
     IoReleaseCancelSpinLock(irql);
+}
+
+static inline uint16_t hid_scan_time_100us(void) {
+    LARGE_INTEGER freq = {0};
+    LARGE_INTEGER ctr = KeQueryPerformanceCounter(&freq);
+    if (freq.QuadPart <= 0)
+        return 0;
+    uint64_t c = (uint64_t)ctr.QuadPart;
+    uint64_t f = (uint64_t)freq.QuadPart;
+    uint64_t sec = c / f;
+    uint64_t rem = c % f;
+    return (uint16_t)((sec * 10000ULL + (rem * 10000ULL) / f) & 0xFFFFU);
 }
 
 /* ---- Windows HIDClass Minidriver Interface ---- */
