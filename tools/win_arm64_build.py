@@ -108,7 +108,7 @@ def main() -> int:
         "PsCreateSystemThread,PsTerminateSystemThread,ObReferenceObjectByHandle,"
         "ObfDereferenceObject,IoCreateDevice,IoDeleteDevice,IoCreateSymbolicLink,"
         "IoDeleteSymbolicLink,IoAttachDeviceToDeviceStack,IoDetachDevice,"
-        "IofCallDriver,IofCompleteRequest,RtlInitUnicodeString,ZwClose,"
+        "IofCallDriver,IofCompleteRequest,PoCallDriver,PoStartNextPowerIrp,RtlInitUnicodeString,ZwClose,"
         "ExAllocatePool2,ExFreePoolWithTag"
     )
     specs = ["ntoskrnl.exe:" + default_nt] + args.import_lib
