@@ -6,13 +6,14 @@
  */
 #include "win_nt_min.h"
 #include "sm8550_mmio.h"
+#include "sm8550_qup_clocks.h"
 
 #ifndef STATUS_IO_DEVICE_ERROR
 #define STATUS_IO_DEVICE_ERROR  ((NTSTATUS)0xC0000185L)
 #endif
 
 /* Common GENI SE registers */
-#define GENI_FW_REVISION        0x0000U
+#define GENI_FW_REVISION        0x0068U
 #define GENI_FORCE_DEFAULT      0x0020U
 #define GENI_OUTPUT_CTRL        0x0024U
 #define GENI_CGC_CTRL           0x0028U
@@ -82,27 +83,6 @@ static inline void geni_abort_cmd(volatile void *se_va) {
         if (st & GENI_M_CMD_ABORT_EN) { mmio_write32(se_va, GENI_M_IRQ_CLEAR, st); return; }
         KeStallExecutionProcessor(10);
     }
-}
-
-static inline BOOLEAN geni_gcc_clock_ready(volatile void *gcc_va, uint32_t cbcr_off) {
-    if (!gcc_va) return FALSE;
-    uint32_t v = mmio_read32(gcc_va, cbcr_off);
-    return ((v & SM8550_GCC_CBCR_CLK_OFF) == 0U) || ((v & 2U) != 0U);
-}
-
-static inline BOOLEAN geni_vote_clocks(volatile void *gcc_va, uint32_t vote_off, uint32_t vote_bits,
-                                       const uint32_t *halt_regs, uint32_t halt_cnt) {
-    if (!gcc_va) return FALSE;
-    mmio_write32(gcc_va, vote_off, mmio_read32(gcc_va, vote_off) | vote_bits);
-    for (uint32_t t = 0; t < 2000U; t++) {
-        BOOLEAN all_ok = TRUE;
-        for (uint32_t i = 0; i < halt_cnt; i++) {
-            if (!geni_gcc_clock_ready(gcc_va, halt_regs[i])) { all_ok = FALSE; break; }
-        }
-        if (all_ok) return TRUE;
-        KeStallExecutionProcessor(10);
-    }
-    return FALSE;
 }
 
 static inline void geni_setup_fifo_packing(volatile void *se_va) {

@@ -45,7 +45,8 @@ def ensure_test_cert(cert_dir: Path) -> tuple[Path, Path, Path]:
         subprocess.check_call([
             openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", str(key), "-out", str(pem),
-            "-days", "7305", "-sha256", "-config", str(cnf),
+            "-not_before", "20200101000000Z", "-not_after", "20500101000000Z",
+            "-sha256", "-config", str(cnf),
         ])
         subprocess.check_call([openssl, "x509", "-in", str(pem), "-outform", "DER", "-out", str(der)])
     return key, pem, der
@@ -93,10 +94,16 @@ def main() -> int:
     # Default ntoskrnl exports + any extra libs
     lib_files: list[Path] = []
     default_nt = (
-        "MmMapIoSpace,MmUnmapIoSpace,KeStallExecutionProcessor,KeDelayExecutionThread,"
+        "MmMapIoSpace,MmUnmapIoSpace,MmAllocateContiguousMemorySpecifyCache,"
+        "MmFreeContiguousMemory,MmFreeContiguousMemorySpecifyCache,MmGetPhysicalAddress,"
+        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwQueryInformationFile,"
+        "KeStallExecutionProcessor,KeDelayExecutionThread,"
         "KeWaitForSingleObject,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
         "KeAcquireSpinLockRaiseToDpc,KeReleaseSpinLock,KeQueryPerformanceCounter,"
-        "KeInitializeDpc,KeInsertQueueDpc,IoConnectInterruptEx,IoDisconnectInterruptEx,"
+        "KeInitializeDpc,KeInsertQueueDpc,KeRemoveQueueDpc,KeFlushQueuedDpcs,"
+        "ExInitializeRundownProtection,ExAcquireRundownProtection,ExReleaseRundownProtection,"
+        "ExWaitForRundownProtectionRelease,IoForwardIrpSynchronously,"
+        "IoConnectInterruptEx,IoDisconnectInterruptEx,IoAcquireCancelSpinLock,IoReleaseCancelSpinLock,"
         "IoAllocateWorkItem,IoFreeWorkItem,IoQueueWorkItem,"
         "PsCreateSystemThread,PsTerminateSystemThread,ObReferenceObjectByHandle,"
         "ObfDereferenceObject,IoCreateDevice,IoDeleteDevice,IoCreateSymbolicLink,"

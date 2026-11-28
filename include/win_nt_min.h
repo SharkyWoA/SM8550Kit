@@ -36,6 +36,8 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
 #define STATUS_NOT_SUPPORTED          ((NTSTATUS)0xC00000BBL)
 #define STATUS_IO_TIMEOUT             ((NTSTATUS)0xC00000B5L)
+#define STATUS_CANCELLED              ((NTSTATUS)0xC0000120L)
+#define STATUS_DEVICE_BUSY            ((NTSTATUS)0x80000011L)
 #define STATUS_DEVICE_NOT_READY       ((NTSTATUS)0xC00000A3L)
 
 #define IRP_MJ_CREATE                 0x00
@@ -51,6 +53,7 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 
 #define IRP_MN_START_DEVICE           0x00
 #define IRP_MN_REMOVE_DEVICE          0x02
+#define IRP_MN_STOP_DEVICE            0x04
 #define IRP_MN_SURPRISE_REMOVAL       0x17
 #define IRP_MN_QUERY_CAPABILITIES     0x09
 
@@ -73,7 +76,7 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 #define MmNonCached                   0
 #define MmCached                      1
 #define MmWriteCombined               2
-#define NonPagedPoolNx                512
+#define POOL_FLAG_NON_PAGED           0x0000000000000040ULL
 
 typedef union _LARGE_INTEGER {
     struct { ULONG LowPart; LONG HighPart; };
@@ -137,7 +140,7 @@ typedef struct _IO_STACK_LOCATION {
     PVOID Context;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 
-struct _IRP {
+struct __declspec(align(16)) _IRP {
     USHORT Type;
     USHORT Size;
     ULONG  Pad0;
@@ -161,7 +164,7 @@ struct _IRP {
     PVOID  CancelRoutine;
     PVOID  UserBuffer;
     struct {
-        UCHAR OverlayPad[32];
+        PVOID DriverContext[4];
         PVOID Thread;
         PVOID AuxiliaryBuffer;
         LIST_ENTRY ListEntry;
@@ -232,8 +235,65 @@ static inline VOID IoSkipCurrentIrpStackLocation(PIRP Irp) {
 #define NTAPI
 #define DLLIMPORT __declspec(dllimport)
 
+typedef struct _OBJECT_ATTRIBUTES {
+    ULONG           Length;
+    ULONG           Pad0;
+    HANDLE          RootDirectory;
+    PUNICODE_STRING ObjectName;
+    ULONG           Attributes;
+    ULONG           Pad1;
+    PVOID           SecurityDescriptor;
+    PVOID           SecurityQualityOfService;
+} OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;
+
+#define OBJ_CASE_INSENSITIVE          0x00000040UL
+#define OBJ_KERNEL_HANDLE             0x00000200UL
+#define GENERIC_READ                  0x80000000UL
+#define GENERIC_WRITE                 0x40000000UL
+#define FILE_READ_DATA                0x00000001UL
+#define FILE_WRITE_DATA               0x00000002UL
+#define FILE_APPEND_DATA              0x00000004UL
+#define SYNCHRONIZE                   0x00100000UL
+#define FILE_ATTRIBUTE_NORMAL         0x00000080UL
+#define FILE_SHARE_READ               0x00000001UL
+#define FILE_SHARE_WRITE              0x00000002UL
+#define FILE_OPEN                     0x00000001UL
+#define FILE_OVERWRITE_IF             0x00000005UL
+#define FILE_OPEN_IF                  0x00000003UL
+#define FILE_SYNCHRONOUS_IO_NONALERT  0x00000020UL
+#define FILE_WRITE_THROUGH            0x00000002UL
+#define FileStandardInformation       5UL
+
+typedef struct _FILE_STANDARD_INFORMATION {
+    LARGE_INTEGER AllocationSize;
+    LARGE_INTEGER EndOfFile;
+    ULONG         NumberOfLinks;
+    BOOLEAN       DeletePending;
+    BOOLEAN       Directory;
+    USHORT        Pad0;
+} FILE_STANDARD_INFORMATION, *PFILE_STANDARD_INFORMATION;
+
+static inline VOID InitializeObjectAttributes(POBJECT_ATTRIBUTES p, PUNICODE_STRING n, ULONG a, HANDLE r, PVOID s) {
+    p->Length = sizeof(OBJECT_ATTRIBUTES);
+    p->Pad0 = 0;
+    p->RootDirectory = r;
+    p->ObjectName = n;
+    p->Attributes = a;
+    p->Pad1 = 0;
+    p->SecurityDescriptor = s;
+    p->SecurityQualityOfService = NULL;
+}
+
 DLLIMPORT PVOID    NTAPI MmMapIoSpace(PHYSICAL_ADDRESS PhysicalAddress, SIZE_T NumberOfBytes, ULONG CacheType);
 DLLIMPORT VOID     NTAPI MmUnmapIoSpace(PVOID BaseAddress, SIZE_T NumberOfBytes);
+DLLIMPORT PVOID    NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T NumberOfBytes, PHYSICAL_ADDRESS LowestAcceptableAddress, PHYSICAL_ADDRESS HighestAcceptableAddress, PHYSICAL_ADDRESS BoundaryAddressMultiple, ULONG CacheType);
+DLLIMPORT VOID     NTAPI MmFreeContiguousMemory(PVOID BaseAddress);
+DLLIMPORT VOID     NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE_T NumberOfBytes, ULONG CacheType);
+DLLIMPORT PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID BaseAddress);
+DLLIMPORT NTSTATUS NTAPI ZwCreateFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
+DLLIMPORT NTSTATUS NTAPI ZwReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
+DLLIMPORT NTSTATUS NTAPI ZwWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
+DLLIMPORT NTSTATUS NTAPI ZwQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, ULONG FileInformationClass);
 DLLIMPORT VOID     NTAPI KeStallExecutionProcessor(ULONG MicroSeconds);
 DLLIMPORT NTSTATUS NTAPI KeDelayExecutionThread(UCHAR WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Interval);
 DLLIMPORT NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, ULONG WaitReason, UCHAR WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout);

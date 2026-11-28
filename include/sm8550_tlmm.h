@@ -53,3 +53,15 @@ static inline void sm8550_gpio_intr_clear(volatile void *tlmm_va, uint32_t pin) 
     if (!tlmm_va || sm8550_gpio_is_tz_reserved(pin)) return;
     mmio_write32(tlmm_va, TLMM_GPIO_INTR_STAT(pin), 0U);
 }
+
+/* Arm TLMM summary IRQ (GIC SPI 208 -> GSIV 240) for a pin.
+ * detect: 0=level, 1=rising, 2=falling, 3=both edges. target=3 (APPS). */
+static inline void sm8550_gpio_intr_arm(volatile void *tlmm_va, uint32_t pin, uint32_t detect, BOOLEAN enable) {
+    if (!tlmm_va || sm8550_gpio_is_tz_reserved(pin)) return;
+    uint32_t cfg = mmio_read32(tlmm_va, TLMM_GPIO_INTR_CFG(pin));
+    cfg &= ~((7U << 5) | (3U << 2) | (1U << 1) | 1U);
+    cfg |= (3U << 5) | ((detect & 3U) << 2) | (1U << 1) | (1U << 4);
+    mmio_write32(tlmm_va, TLMM_GPIO_INTR_CFG(pin), cfg);
+    mmio_write32(tlmm_va, TLMM_GPIO_INTR_STAT(pin), 0U);
+    if (enable) mmio_write32(tlmm_va, TLMM_GPIO_INTR_CFG(pin), cfg | 1U);
+}

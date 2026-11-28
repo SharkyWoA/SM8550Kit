@@ -14,6 +14,7 @@
 
 typedef PVOID PKINTERRUPT;
 typedef PVOID PIO_WORKITEM;
+typedef struct { ULONG_PTR Count; } EX_RUNDOWN_REF;
 typedef struct _KDPC KDPC, *PKDPC;
 typedef BOOLEAN (*PKSERVICE_ROUTINE)(PKINTERRUPT Interrupt, PVOID ServiceContext);
 typedef VOID    (*PKDEFERRED_ROUTINE)(PKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2);
@@ -22,7 +23,7 @@ typedef VOID    (*PIO_WORKITEM_ROUTINE)(PDEVICE_OBJECT DeviceObject, PVOID Conte
 struct _KDPC {
     ULONG TargetInfoAsUlong;
     ULONG Pad0;
-    LIST_ENTRY DpcListEntry;
+    PVOID DpcListNext;
     ULONG_PTR ProcessorHistory;
     PKDEFERRED_ROUTINE DeferredRoutine;
     PVOID DeferredContext;
@@ -73,12 +74,84 @@ DLLIMPORT NTSTATUS     NTAPI IoConnectInterruptEx(PIO_CONNECT_INTERRUPT_PARAMETE
 DLLIMPORT VOID         NTAPI IoDisconnectInterruptEx(PIO_DISCONNECT_INTERRUPT_PARAMETERS Parameters);
 DLLIMPORT VOID         NTAPI KeInitializeDpc(PKDPC Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext);
 DLLIMPORT BOOLEAN      NTAPI KeInsertQueueDpc(PKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument2);
+DLLIMPORT BOOLEAN      NTAPI KeRemoveQueueDpc(PKDPC Dpc);
+DLLIMPORT VOID         NTAPI KeFlushQueuedDpcs(VOID);
+DLLIMPORT VOID         NTAPI ExInitializeRundownProtection(EX_RUNDOWN_REF *RunRef);
+DLLIMPORT BOOLEAN      NTAPI ExAcquireRundownProtection(EX_RUNDOWN_REF *RunRef);
+DLLIMPORT VOID         NTAPI ExReleaseRundownProtection(EX_RUNDOWN_REF *RunRef);
+DLLIMPORT VOID         NTAPI ExWaitForRundownProtectionRelease(EX_RUNDOWN_REF *RunRef);
+DLLIMPORT BOOLEAN      NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+DLLIMPORT VOID         NTAPI IoAcquireCancelSpinLock(PKIRQL Irql);
+DLLIMPORT VOID         NTAPI IoReleaseCancelSpinLock(KIRQL Irql);
 DLLIMPORT PIO_WORKITEM NTAPI IoAllocateWorkItem(PDEVICE_OBJECT DeviceObject);
 DLLIMPORT VOID         NTAPI IoFreeWorkItem(PIO_WORKITEM IoWorkItem);
 DLLIMPORT VOID         NTAPI IoQueueWorkItem(PIO_WORKITEM IoWorkItem, PIO_WORKITEM_ROUTINE WorkerRoutine, ULONG QueueType, PVOID Context);
 
 static inline VOID IoMarkIrpPending(PIRP Irp) {
     IoGetCurrentIrpStackLocation(Irp)->Control |= 0x01; /* SL_PENDING_RETURNED */
+}
+
+typedef struct {
+    PIRP Irp;
+    BOOLEAN Active;
+} HID_READ_SLOT;
+
+static inline VOID hid_complete_irp(PIRP Irp, NTSTATUS Status, ULONG_PTR Information) {
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Information;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static inline VOID hid_cancel_read(PDEVICE_OBJECT Device, PIRP Irp) {
+    (void)Device;
+    HID_READ_SLOT *slot = (HID_READ_SLOT *)Irp->Tail.DriverContext[0];
+    slot->Irp = NULL;
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    hid_complete_irp(Irp, STATUS_CANCELLED, 0);
+}
+
+static inline NTSTATUS hid_queue_read(HID_READ_SLOT *slot, PIRP irp) {
+    KIRQL irql;
+    NTSTATUS status;
+    IoAcquireCancelSpinLock(&irql);
+    if (!slot->Active) {
+        status = STATUS_DEVICE_NOT_READY;
+    } else if (irp->Cancel) {
+        status = STATUS_CANCELLED;
+    } else if (slot->Irp) {
+        status = STATUS_DEVICE_BUSY;
+    } else {
+        IoMarkIrpPending(irp);
+        irp->Tail.DriverContext[0] = slot;
+        irp->CancelRoutine = (PVOID)hid_cancel_read;
+        slot->Irp = irp;
+        status = STATUS_PENDING;
+    }
+    IoReleaseCancelSpinLock(irql);
+    if (status != STATUS_PENDING)
+        hid_complete_irp(irp, status, 0);
+    return status;
+}
+
+static inline PIRP hid_take_read(HID_READ_SLOT *slot, BOOLEAN stop) {
+    KIRQL irql;
+    IoAcquireCancelSpinLock(&irql);
+    if (stop)
+        slot->Active = FALSE;
+    PIRP irp = slot->Irp;
+    if (irp) {
+        irp->CancelRoutine = NULL;
+        slot->Irp = NULL;
+    }
+    IoReleaseCancelSpinLock(irql);
+    return irp;
+}
+
+static inline VOID hid_enable_read(HID_READ_SLOT *slot) {
+    KIRQL irql;
+    IoAcquireCancelSpinLock(&irql);
+    slot->Active = TRUE;
+    IoReleaseCancelSpinLock(irql);
 }
 
 /* ---- Windows HIDClass Minidriver Interface ---- */
@@ -92,6 +165,12 @@ static inline VOID IoMarkIrpPending(PIRP Irp) {
 #define IOCTL_HID_GET_DEVICE_ATTRIBUTES     0x000B0027U
 #define IOCTL_HID_SET_FEATURE               0x000B0191U
 #define IOCTL_HID_GET_FEATURE               0x000B0192U
+
+typedef struct _HID_XFER_PACKET {
+    PUCHAR reportBuffer;
+    ULONG reportBufferLen;
+    UCHAR reportId;
+} HID_XFER_PACKET;
 
 #pragma pack(push, 1)
 typedef struct _HID_DESCRIPTOR {
