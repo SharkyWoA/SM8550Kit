@@ -246,6 +246,7 @@ typedef struct _OBJECT_ATTRIBUTES {
     PVOID           SecurityQualityOfService;
 } OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;
 
+#define OBJ_PERMANENT                 0x00000010UL
 #define OBJ_CASE_INSENSITIVE          0x00000040UL
 #define OBJ_KERNEL_HANDLE             0x00000200UL
 #define GENERIC_READ                  0x80000000UL
@@ -319,6 +320,12 @@ DLLIMPORT NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 DLLIMPORT VOID     NTAPI PoStartNextPowerIrp(PIRP Irp);
 DLLIMPORT VOID     NTAPI RtlInitUnicodeString(PUNICODE_STRING DestinationString, const WCHAR *SourceString);
 DLLIMPORT NTSTATUS NTAPI ZwClose(HANDLE Handle);
+typedef struct _CALLBACK_OBJECT *PCALLBACK_OBJECT;
+typedef VOID (*PCALLBACK_FUNCTION)(PVOID CallbackContext, PVOID Argument1, PVOID Argument2);
+DLLIMPORT NTSTATUS NTAPI ExCreateCallback(PCALLBACK_OBJECT *CallbackObject, POBJECT_ATTRIBUTES ObjectAttributes, BOOLEAN Create, BOOLEAN AllowMultipleCallbacks);
+DLLIMPORT PVOID    NTAPI ExRegisterCallback(PCALLBACK_OBJECT CallbackObject, PCALLBACK_FUNCTION CallbackFunction, PVOID CallbackContext);
+DLLIMPORT VOID     NTAPI ExUnregisterCallback(PVOID CallbackRegistration);
+DLLIMPORT VOID     NTAPI ExNotifyCallback(PVOID CallbackObject, PVOID Argument1, PVOID Argument2);
 DLLIMPORT PVOID    NTAPI ExAllocatePool2(ULONG64 Flags, SIZE_T NumberOfBytes, ULONG Tag);
 DLLIMPORT VOID     NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag);
 

@@ -109,7 +109,8 @@ def main() -> int:
         "ObfDereferenceObject,IoCreateDevice,IoDeleteDevice,IoCreateSymbolicLink,"
         "IoDeleteSymbolicLink,IoAttachDeviceToDeviceStack,IoDetachDevice,"
         "IofCallDriver,IofCompleteRequest,PoCallDriver,PoStartNextPowerIrp,RtlInitUnicodeString,ZwClose,"
-        "ExAllocatePool2,ExFreePoolWithTag"
+        "ExAllocatePool2,ExFreePoolWithTag,"
+        "ExCreateCallback,ExRegisterCallback,ExUnregisterCallback,ExNotifyCallback"
     )
     specs = ["ntoskrnl.exe:" + default_nt] + args.import_lib
     for idx, spec in enumerate(specs):
