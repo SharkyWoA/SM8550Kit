@@ -1,7 +1,7 @@
 #pragma once
 /*
  * sm8550_mmio.h - Verified Qualcomm SM8550 (Kailua) physical MMIO regions
- * Sources: decompiled sheng.dtb (sm8550-xiaomi-sheng.dts), UniXNU-sheng, s23-windows-11.
+ * Sources: decompiled sheng.dtb (sm8550-xiaomi-sheng.dts), UniXNU-sheng, mainline Linux sm8550.dtsi.
  */
 #include <stdint.h>
 

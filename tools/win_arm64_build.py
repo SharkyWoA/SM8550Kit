@@ -96,7 +96,7 @@ def main() -> int:
     default_nt = (
         "MmMapIoSpace,MmUnmapIoSpace,MmAllocateContiguousMemorySpecifyCache,"
         "MmFreeContiguousMemory,MmFreeContiguousMemorySpecifyCache,MmGetPhysicalAddress,"
-        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwQueryInformationFile,"
+        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwQueryInformationFile,ZwQueryDirectoryFile,"
         "KeStallExecutionProcessor,KeDelayExecutionThread,"
         "KeWaitForSingleObject,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
         "KeAcquireSpinLockRaiseToDpc,KeReleaseSpinLock,KeQueryPerformanceCounter,"
@@ -108,7 +108,7 @@ def main() -> int:
         "PsCreateSystemThread,PsTerminateSystemThread,ObReferenceObjectByHandle,"
         "ObfDereferenceObject,IoCreateDevice,IoDeleteDevice,IoCreateSymbolicLink,"
         "IoDeleteSymbolicLink,IoAttachDeviceToDeviceStack,IoDetachDevice,"
-        "IofCallDriver,IofCompleteRequest,PoCallDriver,PoStartNextPowerIrp,RtlInitUnicodeString,ZwClose,"
+        "IofCallDriver,IofCompleteRequest,PoCallDriver,PoStartNextPowerIrp,PoRegisterPowerSettingCallback,PoUnregisterPowerSettingCallback,RtlInitUnicodeString,ZwClose,"
         "ExAllocatePool2,ExFreePoolWithTag,"
         "ExCreateCallback,ExRegisterCallback,ExUnregisterCallback,ExNotifyCallback"
     )
@@ -142,7 +142,7 @@ def main() -> int:
     ld_cmd = [
         lld, "/NOLOGO", "/DRIVER:WDM", "/SUBSYSTEM:NATIVE,10.00", "/OSVERSION:10.0",
         "/BASE:0x1C0000000", "/DYNAMICBASE", "/HIGHENTROPYVA", "/FIXED:NO",
-        "/NXCOMPAT", "/TSAWARE:NO", "/INCREMENTAL:NO", "/ENTRY:DriverEntry",
+        "/NXCOMPAT", "/TSAWARE:NO", "/INTEGRITYCHECK", "/INCREMENTAL:NO", "/ENTRY:DriverEntry",
         f"/OUT:{unsigned_sys}",
     ] + [str(o) for o in objs] + [str(l) for l in lib_files]
     subprocess.check_call(ld_cmd)

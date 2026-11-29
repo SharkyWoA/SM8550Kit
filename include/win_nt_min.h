@@ -46,6 +46,13 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 #define IRP_MJ_WRITE                  0x04
 #define IRP_MJ_DEVICE_CONTROL         0x0E
 #define IRP_MJ_INTERNAL_DEVICE_CONTROL 0x0F
+#define IRP_MN_WAIT_WAKE                0x00U
+#define IRP_MN_SET_POWER                0x02U
+#define IRP_MN_QUERY_POWER              0x03U
+#define SystemPowerState                0U
+#define DevicePowerState                1U
+#define PowerDeviceD0                   1U
+#define PowerDeviceD3                   4U
 #define IRP_MJ_POWER                  0x16
 #define IRP_MJ_SYSTEM_CONTROL         0x17
 #define IRP_MJ_PNP                    0x1B
@@ -123,6 +130,7 @@ typedef struct _IO_STACK_LOCATION {
     UCHAR Control;
     ULONG Pad0;
     union {
+        struct { ULONG SystemContext; ULONG PadP0; ULONG Type; ULONG PadP1; ULONG State; ULONG PadP2; ULONG ShutdownType; } Power;
         struct {
             ULONG OutputBufferLength;
             ULONG Pad1;
@@ -294,7 +302,24 @@ DLLIMPORT PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID BaseAddress);
 DLLIMPORT NTSTATUS NTAPI ZwCreateFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
 DLLIMPORT NTSTATUS NTAPI ZwReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
 DLLIMPORT NTSTATUS NTAPI ZwWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
+typedef struct _FILE_DIRECTORY_INFORMATION {
+    ULONG         NextEntryOffset;
+    ULONG         FileIndex;
+    LARGE_INTEGER CreationTime;
+    LARGE_INTEGER LastAccessTime;
+    LARGE_INTEGER LastWriteTime;
+    LARGE_INTEGER ChangeTime;
+    LARGE_INTEGER EndOfFile;
+    LARGE_INTEGER AllocationSize;
+    ULONG         FileAttributes;
+    ULONG         FileNameLength;
+    WCHAR         FileName[1];
+} FILE_DIRECTORY_INFORMATION, *PFILE_DIRECTORY_INFORMATION;
+
+#define FileDirectoryInformation 1U
+
 DLLIMPORT NTSTATUS NTAPI ZwQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, ULONG FileInformationClass);
+DLLIMPORT NTSTATUS NTAPI ZwQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, ULONG FileInformationClass, BOOLEAN ReturnSingleEntry, PUNICODE_STRING FileName, BOOLEAN RestartScan);
 DLLIMPORT VOID     NTAPI KeStallExecutionProcessor(ULONG MicroSeconds);
 DLLIMPORT NTSTATUS NTAPI KeDelayExecutionThread(UCHAR WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Interval);
 DLLIMPORT NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, ULONG WaitReason, UCHAR WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout);
@@ -318,6 +343,9 @@ DLLIMPORT NTSTATUS NTAPI IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 DLLIMPORT VOID     NTAPI IofCompleteRequest(PIRP Irp, UCHAR PriorityBoost);
 DLLIMPORT NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 DLLIMPORT VOID     NTAPI PoStartNextPowerIrp(PIRP Irp);
+typedef NTSTATUS (*PPOWER_SETTING_CALLBACK)(const void *SettingGuid, PVOID Value, ULONG ValueLength, PVOID Context);
+DLLIMPORT NTSTATUS NTAPI PoRegisterPowerSettingCallback(PDEVICE_OBJECT DeviceObject, const void *SettingGuid, PPOWER_SETTING_CALLBACK Callback, PVOID Context, PVOID *Handle);
+DLLIMPORT NTSTATUS NTAPI PoUnregisterPowerSettingCallback(PVOID Handle);
 DLLIMPORT VOID     NTAPI RtlInitUnicodeString(PUNICODE_STRING DestinationString, const WCHAR *SourceString);
 DLLIMPORT NTSTATUS NTAPI ZwClose(HANDLE Handle);
 typedef struct _CALLBACK_OBJECT *PCALLBACK_OBJECT;
