@@ -246,24 +246,103 @@ def build_ctl(pkg_dir: Path, files: list[Path], hwids: list[str]) -> bytes:
     return ctl
 
 
+def _der_read_tlv(buf: bytes, off: int) -> tuple[int, int, int, int]:
+    """Return (tag, hdr_len, val_len, next_off)."""
+    tag = buf[off]
+    b1 = buf[off + 1]
+    if b1 < 0x80:
+        return tag, 2, b1, off + 2 + b1
+    nlen = b1 & 0x7F
+    vlen = int.from_bytes(buf[off + 2:off + 2 + nlen], "big")
+    return tag, 2 + nlen, vlen, off + 2 + nlen + vlen
+
+
+def _cert_issuer_and_serial(cert_der: bytes) -> tuple[bytes, bytes]:
+    """Extract raw DER (issuer, serialNumber) from an X.509 certificate."""
+    _, hl, _, _ = _der_read_tlv(cert_der, 0)          # Certificate SEQUENCE
+    _, thl, _, _ = _der_read_tlv(cert_der, hl)        # tbsCertificate SEQUENCE
+    pos = hl + thl
+    if cert_der[pos] == 0xA0:                         # optional [0] version
+        _, _, _, pos = _der_read_tlv(cert_der, pos)
+    _, shl, svl, pos = _der_read_tlv(cert_der, pos)   # serialNumber INTEGER
+    serial_der = cert_der[pos - shl - svl:pos]
+    _, _, _, pos = _der_read_tlv(cert_der, pos)       # signature AlgorithmIdentifier
+    _, ihl, ivl, pos = _der_read_tlv(cert_der, pos)   # issuer Name SEQUENCE
+    issuer_der = cert_der[pos - ihl - ivl:pos]
+    return issuer_der, serial_der
+
+
 def sign_cat(ctl_der: bytes, cert_pem: Path, key_pem: Path, out_cat: Path) -> None:
+    """Emit a genuine Windows PKCS#7 v1.5 Security Catalog (.cat) — NOT RFC5652 CMS OCTET STRING!"""
     with tempfile.TemporaryDirectory() as td:
-        ctl_path = Path(td) / "ctl.der"
-        ctl_path.write_bytes(ctl_der)
-        # Use openssl cms -sign with -econtent_type 1.3.6.1.4.1.311.10.1 (szOID_CTL), -md sha256, -nodetach, DER output
+        cert_der_path = Path(td) / "cert.der"
         subprocess.check_call([
-            "openssl", "cms", "-sign",
-            "-in", str(ctl_path),
-            "-inform", "DER",
-            "-out", str(out_cat),
-            "-outform", "DER",
-            "-signer", str(cert_pem),
-            "-inkey", str(key_pem),
-            "-econtent_type", OID_CTL,
-            "-md", "sha256",
-            "-nodetach",
-            "-binary",
+            "openssl", "x509", "-in", str(cert_pem), "-outform", "DER", "-out", str(cert_der_path)
         ])
+        cert_der = cert_der_path.read_bytes()
+        issuer_der, serial_der = _cert_issuer_and_serial(cert_der)
+
+        # PKCS#7 v1.5 (RFC 2315 §9.3): for non-data ContentInfo (szOID_CTL),
+        # messageDigest is SHA-256 of the inner content octets of ctl_der (excluding outer 0x30+len).
+        _, ctl_hl, _, _ = _der_read_tlv(ctl_der, 0)
+        ctl_digest = hashlib.sha256(ctl_der[ctl_hl:]).digest()
+
+        oid_signed_data = "1.2.840.113549.1.7.2"
+        oid_content_type = "1.2.840.113549.1.9.3"
+        oid_msg_digest = "1.2.840.113549.1.9.4"
+        oid_rsa_enc = "1.2.840.113549.1.1.1"
+        oid_spc_stmt = "1.3.6.1.4.1.311.2.1.11"
+        oid_spc_indiv = "1.3.6.1.4.1.311.2.1.21"
+
+        auth_attrs_list = [
+            der_seq([der_oid(oid_content_type), der_set([der_oid(OID_CTL)])]),
+            der_seq([der_oid(oid_msg_digest), der_set([der_oct(ctl_digest)])]),
+            der_seq([der_oid(oid_spc_stmt), der_set([der_seq([der_oid(oid_spc_indiv)])])]),
+        ]
+        # Sign the DER SET (tag 0x31) of authenticatedAttributes per PKCS#7 §9.3
+        auth_attrs_set = der_set(auth_attrs_list)
+        to_sign = Path(td) / "attrs.der"
+        sig_path = Path(td) / "attrs.sig"
+        to_sign.write_bytes(auth_attrs_set)
+        subprocess.check_call([
+            "openssl", "dgst", "-sha256", "-sign", str(key_pem),
+            "-out", str(sig_path), str(to_sign)
+        ])
+        sig_bytes = sig_path.read_bytes()
+
+        # In SignerInfo, authenticatedAttributes is [0] IMPLICIT SET OF Attribute (replace 0x31 with 0xA0)
+        _, ahl, _, _ = _der_read_tlv(auth_attrs_set, 0)
+        auth_attrs_implicit = der_ctx(0, auth_attrs_set[ahl:], constructed=True)
+
+        sha256_alg = der_seq([der_oid(OID_SHA256), der_null()])
+        rsa_alg = der_seq([der_oid(oid_rsa_enc), der_null()])
+        signer_info = der_seq([
+            der_int(1),
+            der_seq([issuer_der, serial_der]),
+            sha256_alg,
+            auth_attrs_implicit,
+            rsa_alg,
+            der_oct(sig_bytes),
+        ])
+
+        # ContentInfo for szOID_CTL: [0] EXPLICIT ctl_der (NO OCTET STRING wrapper!)
+        encap_ctl = der_seq([
+            der_oid(OID_CTL),
+            der_ctx(0, ctl_der, constructed=True),
+        ])
+
+        signed_data = der_seq([
+            der_int(1),
+            der_set([sha256_alg]),
+            encap_ctl,
+            der_ctx(0, cert_der, constructed=True),
+            der_set([signer_info]),
+        ])
+        pkcs7 = der_seq([
+            der_oid(oid_signed_data),
+            der_ctx(0, signed_data, constructed=True),
+        ])
+        out_cat.write_bytes(pkcs7)
 
 
 def parse_inf_hwids(inf_path: Path) -> list[str]:
