@@ -96,7 +96,8 @@ def main() -> int:
     default_nt = (
         "MmMapIoSpace,MmUnmapIoSpace,MmAllocateContiguousMemorySpecifyCache,"
         "MmFreeContiguousMemory,MmFreeContiguousMemorySpecifyCache,MmGetPhysicalAddress,"
-        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwQueryInformationFile,ZwQueryDirectoryFile,ZwQuerySystemInformation,"
+        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwFlushBuffersFile,ZwQueryInformationFile,ZwQueryDirectoryFile,ZwQuerySystemInformation,"
+        "IoRegisterShutdownNotification,IoUnregisterShutdownNotification,"
         "KeStallExecutionProcessor,KeDelayExecutionThread,"
         "KeWaitForSingleObject,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
         "KeAcquireSpinLockRaiseToDpc,KeReleaseSpinLock,KeQueryPerformanceCounter,"

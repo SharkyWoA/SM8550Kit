@@ -46,6 +46,9 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 #define IRP_MJ_WRITE                  0x04
 #define IRP_MJ_DEVICE_CONTROL         0x0E
 #define IRP_MJ_INTERNAL_DEVICE_CONTROL 0x0F
+#define IRP_MJ_SHUTDOWN               0x10
+#define FILE_NO_INTERMEDIATE_BUFFERING 0x00000008UL
+#define FILE_NON_DIRECTORY_FILE        0x00000040UL
 #define IRP_MN_WAIT_WAKE                0x00U
 #define IRP_MN_SET_POWER                0x02U
 #define IRP_MN_QUERY_POWER              0x03U
@@ -302,6 +305,9 @@ DLLIMPORT PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID BaseAddress);
 DLLIMPORT NTSTATUS NTAPI ZwCreateFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
 DLLIMPORT NTSTATUS NTAPI ZwReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
 DLLIMPORT NTSTATUS NTAPI ZwWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
+DLLIMPORT NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock);
+DLLIMPORT NTSTATUS NTAPI IoRegisterShutdownNotification(PDEVICE_OBJECT DeviceObject);
+DLLIMPORT VOID     NTAPI IoUnregisterShutdownNotification(PDEVICE_OBJECT DeviceObject);
 typedef struct _FILE_DIRECTORY_INFORMATION {
     ULONG         NextEntryOffset;
     ULONG         FileIndex;
