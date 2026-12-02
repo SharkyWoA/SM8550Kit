@@ -108,3 +108,82 @@ static inline uint32_t sm8550_tlmm_mask_stray_irqs(volatile void *tlmm_va, uint3
     }
     return masked;
 }
+
+/* Fast check (5 MMIO reads) whether any sheng APPS-owned TLMM summary IRQ pin is pending. */
+static inline BOOLEAN sm8550_sheng_any_owned_tlmm_irq_pending(volatile void *tlmm_va) {
+    if (!tlmm_va) return FALSE;
+    return sm8550_gpio_intr_pending(tlmm_va, 25U) ||
+           sm8550_gpio_intr_pending(tlmm_va, 40U) ||
+           sm8550_gpio_intr_pending(tlmm_va, 62U) ||
+           sm8550_gpio_intr_pending(tlmm_va, 171U) ||
+           sm8550_gpio_intr_pending(tlmm_va, 172U);
+}
+
+/* DIRQL-safe stray-IRQ defense for shared level-high TLMM summary GSIV 240:
+ * Called ONLY after a driver checks its own pin(s) and finds them NOT pending.
+ *  - If any sibling owned pin (25/40/62/171/172) is pending: returns FALSE immediately so
+ *    Windows chains GSIV 240 to the owning driver's ISR (zero chance of swallowing real IRQs).
+ *  - If NO owned pin is pending: sweeps pins 0..210 (skipping TZ 36..39) to mask & clear any
+ *    stray APPS-targeted pending pin (INTR_STAT=1 && INTR_ENABLE=1 && TARGET=3) and returns TRUE
+ *    so GSIV 240 drops LOW before GICv3 EOI and NEVER trips Windows ARM64 HAL GICD_ICENABLER
+ *    interrupt-storm protection! */
+static inline BOOLEAN sm8550_tlmm_isr_defend_stray(volatile void *tlmm_va,
+                                                   uint32_t *stray_pin_out,
+                                                   uint32_t *stray_cfg_out,
+                                                   uint32_t *stray_cnt_out) {
+    if (stray_pin_out) *stray_pin_out = 0xFFFFFFFFU;
+    if (stray_cfg_out) *stray_cfg_out = 0U;
+    if (stray_cnt_out) *stray_cnt_out = 0U;
+    if (!tlmm_va) return FALSE;
+    if (sm8550_sheng_any_owned_tlmm_irq_pending(tlmm_va))
+        return FALSE;
+
+    uint32_t masked = 0U;
+    for (uint32_t pin = 0U; pin < 211U; ++pin) {
+        if (sm8550_gpio_is_tz_reserved(pin) || sm8550_sheng_is_owned_tlmm_irq(pin))
+            continue;
+        if ((mmio_read32(tlmm_va, TLMM_GPIO_INTR_STAT(pin)) & 1U) == 0U)
+            continue;
+        uint32_t cfg = mmio_read32(tlmm_va, TLMM_GPIO_INTR_CFG(pin));
+        if ((cfg & 1U) != 0U && ((cfg >> 5) & 7U) == 3U) {
+            if (masked == 0U) {
+                if (stray_pin_out) *stray_pin_out = pin;
+                if (stray_cfg_out) *stray_cfg_out = cfg;
+            }
+            mmio_write32(tlmm_va, TLMM_GPIO_INTR_CFG(pin), cfg & ~1U);
+            mmio_write32(tlmm_va, TLMM_GPIO_INTR_STAT(pin), 0U);
+            masked++;
+        }
+    }
+    if (masked > 0U) {
+        (void)mmio_read32(tlmm_va, TLMM_GPIO_INTR_STAT(0U));
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    if (stray_cnt_out) *stray_cnt_out = masked;
+    return TRUE;
+}
+
+/* Read SM8550 GIC-600 Distributor enable/pending/active bits for an SPI INTID (e.g. 240). */
+static inline BOOLEAN sm8550_gic_spi_state(volatile void *gicd_va, uint32_t intid,
+                                           uint32_t *en_out, uint32_t *pend_out, uint32_t *act_out) {
+    if (en_out) *en_out = 0U;
+    if (pend_out) *pend_out = 0U;
+    if (act_out) *act_out = 0U;
+    if (!gicd_va || intid < 32U || intid >= 1020U) return FALSE;
+    uint32_t reg = (intid >> 5) * 4U;
+    uint32_t bit = intid & 31U;
+    if (en_out)   *en_out   = (mmio_read32(gicd_va, 0x0100U + reg) >> bit) & 1U;
+    if (pend_out) *pend_out = (mmio_read32(gicd_va, 0x0200U + reg) >> bit) & 1U;
+    if (act_out)  *act_out  = (mmio_read32(gicd_va, 0x0300U + reg) >> bit) & 1U;
+    return TRUE;
+}
+
+/* Atomically set GICD_ISENABLER bit for an SPI INTID (only call AFTER sweeping stray TLMM IRQs). */
+static inline void sm8550_gic_spi_reenable(volatile void *gicd_va, uint32_t intid) {
+    if (!gicd_va || intid < 32U || intid >= 1020U) return;
+    uint32_t reg = (intid >> 5) * 4U;
+    uint32_t mask = 1U << (intid & 31U);
+    mmio_write32(gicd_va, 0x0100U + reg, mask);
+    (void)mmio_read32(gicd_va, 0x0100U + reg);
+    __asm__ volatile("dsb sy" ::: "memory");
+}

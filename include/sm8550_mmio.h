@@ -134,8 +134,10 @@
 #define SM8550_PA_SPMI_CHNLS        0x0C500000ULL
 #define SM8550_PA_APPS_RSC          0x17A20000ULL
 #define SM8550_PA_CMD_DB            0x81C60000ULL
-#define SM8550_PA_GICD              0x17A00000ULL
-#define SM8550_PA_GICR              0x17A60000ULL
+#define SM8550_PA_GICD              0x17100000ULL  /* Verified SM8550 GIC-600 Distributor (MADT + Adreno740) */
+#define SM8550_SZ_GICD              0x00001000U
+#define SM8550_PA_GICR              0x17180000ULL  /* SM8550 GIC-600 Redistributor */
+#define SM8550_GSIV_TLMM_SUMMARY    240U           /* GIC_SPI 208 + 32 = 240 (0xF0) */
 
 /* GPUCC safety checks (MUST be verified before touching KGSL/GMU MMIO to avoid WHEA 0x124) */
 #define SM8550_GPUCC_CX_GDSCR       0x9108U
