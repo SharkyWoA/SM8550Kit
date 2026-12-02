@@ -60,6 +60,7 @@
 #define I2C_WRITE_OPCODE        (1U << 27)
 #define I2C_READ_OPCODE         (2U << 27)
 #define I2C_SLV_ADDR_SHFT       9U
+#define I2C_STOP_STRETCH        (1U << 2)
 
 /* SPI specific registers */
 #define SE_SPI_TRANS_CFG        0x025CU
@@ -88,20 +89,26 @@ static inline void geni_abort_cmd(volatile void *se_va) {
 static inline void geni_setup_fifo_packing(volatile void *se_va) {
     /* 4 bytes per FIFO word, LSB first (standard 8-bit byte packing matching Linux geni_se_config_packing) */
     mmio_write32(se_va, GENI_DMA_MODE_EN, 0U);
-    mmio_write32(se_va, GENI_TX_PACKING_CFG0, 0x000F80FEU);
+    mmio_write32(se_va, GENI_TX_PACKING_CFG0, 0x0007F8FEU);
     mmio_write32(se_va, GENI_TX_PACKING_CFG1, 0x000FFEFEU);
-    mmio_write32(se_va, GENI_RX_PACKING_CFG0, 0x000F80FEU);
+    mmio_write32(se_va, GENI_RX_PACKING_CFG0, 0x0007F8FEU);
     mmio_write32(se_va, GENI_RX_PACKING_CFG1, 0x000FFEFEU);
 }
 
-static inline NTSTATUS geni_i2c_write(volatile void *se_va, uint8_t addr7, const uint8_t *buf, uint32_t len) {
+static inline void geni_setup_i2c_100khz(volatile void *se_va) {
+    /* Mainline i2c-qcom-geni.c 100 kHz timing at 19.2 MHz SE clock: clk_div=7, t_high=10, t_low=11, t_cycle=26 */
+    mmio_write32(se_va, GENI_SER_M_CLK_CFG, (7U << 4) | 1U);
+    mmio_write32(se_va, SE_I2C_SCL_COUNTERS, (10U << 20) | (11U << 10) | 26U);
+}
+
+static inline NTSTATUS geni_i2c_write_flags(volatile void *se_va, uint8_t addr7, const uint8_t *buf, uint32_t len, uint32_t flags) {
     if (!se_va || !buf || len == 0 || len > 128U) return STATUS_INVALID_PARAMETER;
     uint32_t tx_depth = ((mmio_read32(se_va, GENI_SE_HW_PARAM_0) >> 16) & 0x3FU);
     if (tx_depth == 0) tx_depth = 16U;
 
     mmio_write32(se_va, GENI_M_IRQ_CLEAR, 0xFFFFFFFFU);
     mmio_write32(se_va, SE_I2C_TX_TRANS_LEN, len);
-    mmio_write32(se_va, GENI_M_CMD0, I2C_WRITE_OPCODE | ((uint32_t)(addr7 & 0x7FU) << I2C_SLV_ADDR_SHFT));
+    mmio_write32(se_va, GENI_M_CMD0, I2C_WRITE_OPCODE | ((uint32_t)(addr7 & 0x7FU) << I2C_SLV_ADDR_SHFT) | flags);
 
     uint32_t i = 0;
     for (uint32_t t = 0; t < 4000U; t++) {
@@ -127,6 +134,10 @@ static inline NTSTATUS geni_i2c_write(volatile void *se_va, uint8_t addr7, const
     }
     geni_abort_cmd(se_va);
     return STATUS_IO_TIMEOUT;
+}
+
+static inline NTSTATUS geni_i2c_write(volatile void *se_va, uint8_t addr7, const uint8_t *buf, uint32_t len) {
+    return geni_i2c_write_flags(se_va, addr7, buf, len, 0U);
 }
 
 static inline NTSTATUS geni_i2c_read(volatile void *se_va, uint8_t addr7, uint8_t *buf, uint32_t len) {
@@ -157,6 +168,15 @@ static inline NTSTATUS geni_i2c_read(volatile void *se_va, uint8_t addr7, uint8_
     }
     geni_abort_cmd(se_va);
     return STATUS_IO_TIMEOUT;
+}
+
+static inline NTSTATUS geni_i2c_write_read(volatile void *se_va, uint8_t addr7,
+                                           const uint8_t *tx, uint32_t tx_len,
+                                           uint8_t *rx, uint32_t rx_len) {
+    /* Mainline combined repeated-START I2C register read: Write(STOP_STRETCH) + Read */
+    NTSTATUS st = geni_i2c_write_flags(se_va, addr7, tx, tx_len, I2C_STOP_STRETCH);
+    if (!NT_SUCCESS(st)) return st;
+    return geni_i2c_read(se_va, addr7, rx, rx_len);
 }
 
 static inline NTSTATUS geni_spi_xfer(volatile void *se_va, const uint8_t *tx, uint8_t *rx, uint32_t len) {

@@ -269,6 +269,7 @@ typedef struct _OBJECT_ATTRIBUTES {
 #define FILE_ATTRIBUTE_NORMAL         0x00000080UL
 #define FILE_SHARE_READ               0x00000001UL
 #define FILE_SHARE_WRITE              0x00000002UL
+#define FILE_SHARE_DELETE             0x00000004UL
 #define FILE_OPEN                     0x00000001UL
 #define FILE_OVERWRITE_IF             0x00000005UL
 #define FILE_OPEN_IF                  0x00000003UL
@@ -305,6 +306,7 @@ DLLIMPORT PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID BaseAddress);
 DLLIMPORT NTSTATUS NTAPI ZwCreateFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
 DLLIMPORT NTSTATUS NTAPI ZwReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
 DLLIMPORT NTSTATUS NTAPI ZwWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset, PULONG Key);
+DLLIMPORT NTSTATUS NTAPI ZwDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
 DLLIMPORT NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock);
 DLLIMPORT NTSTATUS NTAPI IoRegisterShutdownNotification(PDEVICE_OBJECT DeviceObject);
 DLLIMPORT VOID     NTAPI IoUnregisterShutdownNotification(PDEVICE_OBJECT DeviceObject);

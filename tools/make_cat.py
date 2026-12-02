@@ -150,6 +150,7 @@ OID_CATALOG_LIST = "1.3.6.1.4.1.311.12.1.1"
 OID_CATALOG_LIST_MEMBER_V2 = "1.3.6.1.4.1.311.12.1.3"
 OID_CAT_NAMEVALUE = "1.3.6.1.4.1.311.12.2.1"
 OID_CAT_MEMBERINFO = "1.3.6.1.4.1.311.12.2.2"
+OID_CAT_MEMBERINFO2 = "1.3.6.1.4.1.311.12.2.3"
 OID_SPC_INDIRECT_DATA = "1.3.6.1.4.1.311.2.1.4"
 OID_SPC_PE_IMAGE_DATA = "1.3.6.1.4.1.311.2.1.15"
 OID_SPC_SIPINFO = "1.3.6.1.4.1.311.2.1.30"
@@ -166,33 +167,33 @@ GUID_STR_FLAT = "{DE351A42-8E59-11D0-8C47-00C04FC295EE}"
 
 
 def make_namevalue_attr(name: str, flags: int, value: bytes) -> bytes:
-    # CatNameValue ::= SEQUENCE { name BMPString, flags INTEGER, value OCTET STRING }
+    """CRYPT_ATTRIBUTE for TrustedSubject member entries (tag 0x31 SET)."""
     nv = der_seq([der_bmp(name), der_int(flags), der_oct(value)])
     return der_seq([der_oid(OID_CAT_NAMEVALUE), der_set([nv])])
 
 
-def make_memberinfo_attr(guid_str: str, cert_version: int = 0x200) -> bytes:
-    # CatMemberInfo ::= SEQUENCE { subjectGuid BMPString, certVersion INTEGER }
-    mi = der_seq([der_bmp(guid_str), der_int(cert_version)])
-    return der_seq([der_oid(OID_CAT_MEMBERINFO), der_set([mi])])
+def make_namevalue_ext(name: str, flags: int, value: bytes) -> bytes:
+    """CERT_EXTENSION for CTL top-level ctlExtensions (tag 0x04 OCTET STRING wrapping CatNameValue DER)."""
+    nv = der_seq([der_bmp(name), der_int(flags), der_oct(value)])
+    return der_seq([der_oid(OID_CAT_NAMEVALUE), der_oct(nv)])
+
+
+def make_memberinfo2_attr(is_pe: bool) -> bytes:
+    """Catalog v2 CAT_MEMBERINFO2 (1.3.6.1.4.1.311.12.2.3): [0] empty for PE, [2] empty for flat files."""
+    tag = 0x80 if is_pe else 0x82
+    return der_seq([der_oid(OID_CAT_MEMBERINFO2), der_set([bytes([tag, 0x00])])])
 
 
 def make_spc_indirect_data_attr(is_pe: bool, digest: bytes) -> bytes:
+    """Catalog v2 SPC_INDIRECT_DATA matching Microsoft Inf2Cat / SignTool WHQL layout."""
+    empty_link = der_ctx(2, der_ctx(0, b"", constructed=False), constructed=True)  # A2 02 80 00
     if is_pe:
-        # SpcPeImageData ::= SEQUENCE { flags BIT STRING, [0] EXPLICIT SpcLink }
-        # SpcLink ::= [2] IMPLICIT SpcString (file), SpcString ::= [0] IMPLICIT BMPString ("<<<Obsolete>>>")
-        obsolete = der_ctx(0, "<<<Obsolete>>>".encode("utf-16-be"), constructed=False)
-        spc_link = der_ctx(2, obsolete, constructed=True)
-        pe_data = der_seq([der_tlv(0x03, b"\x00"), der_ctx(0, spc_link, constructed=True)])
+        # SpcPeImageData ::= SEQUENCE { flags BIT STRING (unused=5, 0xA0), [0] EXPLICIT SpcLink }
+        pe_data = der_seq([der_tlv(0x03, b"\x05\xA0"), der_ctx(0, empty_link, constructed=True)])
         data_attr = der_seq([der_oid(OID_SPC_PE_IMAGE_DATA), pe_data])
     else:
-        # SpcSipInfo ::= SEQUENCE { a INTEGER (0x10000), uuid OCTET STRING, b..f INTEGER (0) }
-        sip = der_seq([
-            der_int(0x00010000),
-            der_oct(GUID_FLAT_SIP),
-            der_int(0), der_int(0), der_int(0), der_int(0), der_int(0),
-        ])
-        data_attr = der_seq([der_oid(OID_SPC_SIPINFO), sip])
+        # Flat file in Catalog v2 uses SPC_LINK_OBJID (311.2.1.25) + empty SpcLink
+        data_attr = der_seq([der_oid(OID_SPC_LINK_OBSOLETE), empty_link])
 
     alg_id = der_seq([der_oid(OID_SHA256), der_null()])
     digest_info = der_seq([alg_id, der_oct(digest)])
@@ -201,33 +202,38 @@ def make_spc_indirect_data_attr(is_pe: bool, digest: bytes) -> bytes:
 
 
 def build_ctl(pkg_dir: Path, files: list[Path], hwids: list[str]) -> bytes:
-    # Catalog identifier (16 random-deterministic bytes)
-    id_hash = hashlib.sha256(pkg_dir.name.encode()).digest()[:16]
-    entries = []
+    entry_pairs: list[tuple[bytes, bytes]] = []
     for f in sorted(files, key=lambda p: p.name.lower()):
         is_pe = f.suffix.lower() in (".sys", ".dll", ".exe")
         digest = pe_authenticode_sha256(f) if is_pe else hashlib.sha256(f.read_bytes()).digest()
-        # Subject identifier for CTL v2 is UTF-16LE uppercase hex of SHA-256 digest (without NUL or with?)
-        # Actually Windows makecat v2 uses raw SHA-256 digest bytes as SubjectIdentifier!
         subj_id = digest
         attrs = [
-            make_spc_indirect_data_attr(is_pe, digest),
-            make_memberinfo_attr(GUID_STR_PE if is_pe else GUID_STR_FLAT, 0x200),
-            make_namevalue_attr("File", 0x10010001, utf16le_nul(f.name.lower())),
+            make_memberinfo2_attr(is_pe),
             make_namevalue_attr("OSAttr", 0x10010001, utf16le_nul("2:10.0")),
+            make_namevalue_attr("File", 0x10010001, utf16le_nul(f.name.lower())),
+            make_spc_indirect_data_attr(is_pe, digest),
         ]
-        entries.append(der_seq([der_oct(subj_id), der_set(attrs)]))
+        entry_pairs.append((subj_id, der_seq([der_oct(subj_id), der_set(attrs)])))
 
-    # Top-level catalog attributes (EXPLICIT [0] Extensions/Attributes)
-    cat_attrs = [
-        make_namevalue_attr("OS", 0x10010001, utf16le_nul("10_ARM64,10_X64,Server10_ARM64")),
-        make_namevalue_attr("Attr1", 0x10010001, utf16le_nul("WinSheng")),
+    # CRITICAL: Windows CertFindSubjectInCTL binary-searches TrustedSubjects sorted ascending by raw SubjectIdentifier!
+    entry_pairs.sort(key=lambda pair: pair[0])
+    entries = [der for _, der in entry_pairs]
+
+    # Deterministic unique ListIdentifier derived from package name + sorted member digests
+    id_h = hashlib.sha256(pkg_dir.name.encode())
+    for sid, _ in entry_pairs:
+        id_h.update(sid)
+    id_hash = id_h.digest()[:16]
+
+    # Top-level catalog extensions (CERT_EXTENSION = SEQUENCE { OID, OCTET STRING })
+    cat_exts = [
+        make_namevalue_ext("OS", 0x10010001, utf16le_nul("10_ARM64,Server10_ARM64,_v100_ARM64_24H2,_v100_ARM64_25H2")),
+        make_namevalue_ext("Attr1", 0x10010001, utf16le_nul("WinSheng")),
     ]
     for idx, hwid in enumerate(hwids, 1):
-        cat_attrs.append(make_namevalue_attr(f"HWID{idx}", 0x10010001, utf16le_nul(hwid.lower())))
+        cat_exts.append(make_namevalue_ext(f"HWID{idx}", 0x10010001, utf16le_nul(hwid.lower())))
 
     # CertificateTrustList ::= SEQUENCE {
-    #   version INTEGER DEFAULT v1(0), -- omit for v1, or 0
     #   subjectUsage SEQUENCE OF OID (szOID_CATALOG_LIST),
     #   listIdentifier OCTET STRING,
     #   effectiveDate UTCTime ("200101000000Z"),
@@ -241,7 +247,7 @@ def build_ctl(pkg_dir: Path, files: list[Path], hwids: list[str]) -> bytes:
         der_utctime("200101000000Z"),
         der_seq([der_oid(OID_CATALOG_LIST_MEMBER_V2), der_null()]),
         der_seq(entries),
-        der_ctx(0, der_seq(cat_attrs), constructed=True),
+        der_ctx(0, der_seq(cat_exts), constructed=True),
     ])
     return ctl
 
@@ -347,14 +353,16 @@ def sign_cat(ctl_der: bytes, cert_pem: Path, key_pem: Path, out_cat: Path) -> No
 
 def parse_inf_hwids(inf_path: Path) -> list[str]:
     hwids = []
+    prefixes = ("ACPI\\", "PCI\\", "HID\\", "USB\\", "ROOT\\", "SWD\\", "BTH\\")
     for line in inf_path.read_text(errors="replace").splitlines():
         s = line.strip()
         if not s or s.startswith(";"):
             continue
-        if "ACPI\\" in s.upper() or "PCI\\" in s.upper():
+        su = s.upper()
+        if any(p in su for p in prefixes):
             for part in s.split(","):
                 p = part.strip()
-                if p.upper().startswith(("ACPI\\", "PCI\\")):
+                if p.upper().startswith(prefixes):
                     if p not in hwids:
                         hwids.append(p)
     return hwids
@@ -371,7 +379,10 @@ def main() -> int:
 
     files = [
         p for p in pkg_dir.iterdir()
-        if p.is_file() and p.suffix.lower() not in (".cat", ".cer", ".pnf")
+        if p.is_file()
+        and not p.name.startswith("._")
+        and p.name != ".DS_Store"
+        and p.suffix.lower() not in (".cat", ".cer", ".pnf")
     ]
     inf = next((p for p in files if p.suffix.lower() == ".inf"), None)
     hwids = parse_inf_hwids(inf) if inf else []

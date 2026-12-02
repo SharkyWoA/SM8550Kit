@@ -96,10 +96,10 @@ def main() -> int:
     default_nt = (
         "MmMapIoSpace,MmUnmapIoSpace,MmAllocateContiguousMemorySpecifyCache,"
         "MmFreeContiguousMemory,MmFreeContiguousMemorySpecifyCache,MmGetPhysicalAddress,"
-        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwFlushBuffersFile,ZwQueryInformationFile,ZwQueryDirectoryFile,ZwQuerySystemInformation,"
+        "ZwCreateFile,ZwReadFile,ZwWriteFile,ZwDeviceIoControlFile,ZwFlushBuffersFile,ZwQueryInformationFile,ZwQueryDirectoryFile,ZwQuerySystemInformation,"
         "IoRegisterShutdownNotification,IoUnregisterShutdownNotification,"
         "KeStallExecutionProcessor,KeDelayExecutionThread,"
-        "KeWaitForSingleObject,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
+        "KeWaitForSingleObject,KeWaitForMultipleObjects,KeInitializeEvent,KeSetEvent,KeInitializeSpinLock,"
         "KeAcquireSpinLockRaiseToDpc,KeReleaseSpinLock,KeQueryPerformanceCounter,"
         "KeInitializeDpc,KeInsertQueueDpc,KeRemoveQueueDpc,KeFlushQueuedDpcs,"
         "ExInitializeRundownProtection,ExAcquireRundownProtection,ExReleaseRundownProtection,"
@@ -169,6 +169,20 @@ def main() -> int:
 
     if args.inf and args.inf.is_file():
         shutil.copy2(args.inf, pkg_dir / args.inf.name)
+        if not args.no_sign:
+            make_cat = Path(__file__).resolve().parent / "make_cat.py"
+            if make_cat.is_file():
+                cat_name = args.inf.stem + ".cat"
+                for line in args.inf.read_text(errors="replace").splitlines():
+                    if line.strip().lower().startswith("catalogfile"):
+                        _, _, rhs = line.partition("=")
+                        if rhs.strip():
+                            cat_name = rhs.strip()
+                        break
+                subprocess.check_call([
+                    sys.executable, str(make_cat),
+                    str(pkg_dir), str(pkg_dir / cat_name), str(pem), str(key),
+                ])
     return 0
 
 if __name__ == "__main__":
