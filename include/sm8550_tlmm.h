@@ -178,12 +178,116 @@ static inline BOOLEAN sm8550_gic_spi_state(volatile void *gicd_va, uint32_t inti
     return TRUE;
 }
 
+typedef struct _SM8550_GIC_SPI_INFO {
+    uint32_t en;
+    uint32_t pend;
+    uint32_t act;
+    uint32_t grp;
+    uint32_t prio;
+    uint32_t cfg;
+    uint64_t irouter;
+} SM8550_GIC_SPI_INFO;
+
+/* Read extended GIC-600 Distributor state for an SPI INTID (requires SM8550_SZ_GICD >= 0x8000). */
+static inline BOOLEAN sm8550_gic_spi_info(volatile void *gicd_va, uint32_t intid, SM8550_GIC_SPI_INFO *out) {
+    if (!out) return FALSE;
+    out->en = out->pend = out->act = out->grp = out->prio = out->cfg = 0U;
+    out->irouter = 0ULL;
+    if (!gicd_va || intid < 32U || intid >= 1020U) return FALSE;
+    uint32_t reg = (intid >> 5) * 4U;
+    uint32_t bit = intid & 31U;
+    out->en   = (mmio_read32(gicd_va, 0x0100U + reg) >> bit) & 1U;
+    out->pend = (mmio_read32(gicd_va, 0x0200U + reg) >> bit) & 1U;
+    out->act  = (mmio_read32(gicd_va, 0x0300U + reg) >> bit) & 1U;
+    out->grp  = (mmio_read32(gicd_va, 0x0080U + reg) >> bit) & 1U;
+    uint32_t preg = (intid & ~3U);
+    uint32_t psh  = (intid & 3U) * 8U;
+    out->prio = (mmio_read32(gicd_va, 0x0400U + preg) >> psh) & 0xFFU;
+    uint32_t creg = (intid >> 4) * 4U;
+    uint32_t csh  = (intid & 15U) * 2U;
+    out->cfg  = (mmio_read32(gicd_va, 0x0C00U + creg) >> csh) & 3U;
+    uint32_t roff = 0x6000U + intid * 8U;
+    uint32_t rlo  = mmio_read32(gicd_va, roff);
+    uint32_t rhi  = mmio_read32(gicd_va, roff + 4U);
+    out->irouter  = ((uint64_t)rhi << 32) | (uint64_t)rlo;
+    return TRUE;
+}
+
+static inline void sm8550_gic_wait_rwp(volatile void *gicd_va) {
+    if (!gicd_va) return;
+    for (uint32_t i = 0U; i < 4096U; ++i) {
+        if ((mmio_read32(gicd_va, 0x0000U) & (1U << 31)) == 0U)
+            break;
+    }
+}
+
 /* Atomically set GICD_ISENABLER bit for an SPI INTID (only call AFTER sweeping stray TLMM IRQs). */
 static inline void sm8550_gic_spi_reenable(volatile void *gicd_va, uint32_t intid) {
     if (!gicd_va || intid < 32U || intid >= 1020U) return;
     uint32_t reg = (intid >> 5) * 4U;
     uint32_t mask = 1U << (intid & 31U);
     mmio_write32(gicd_va, 0x0100U + reg, mask);
+    (void)mmio_read32(gicd_va, 0x0100U + reg);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+/* Full GIC-600 SPI self-heal for disabled (en=0) OR wedged-pending (en=1, pend=1, act=0)
+ * level-triggered shared TLMM GSIV 240 after display-off / core-parking / D3 transitions.
+ * Safely disables SPI -> waits RWP -> restores Group 1 NS, Level-High, unmasked priority ->
+ * clears stale latched pending bit -> routes GICD_IROUTER[intid] to boot CPU 0 (MPIDR 0,
+ * never parked on SM8550 Windows ARM64; or current live PE if already 0) -> re-enables SPI. */
+static inline void sm8550_gic_spi_heal_stuck(volatile void *gicd_va, uint32_t intid, uint32_t saved_prio) {
+    if (!gicd_va || intid < 32U || intid >= 1020U) return;
+    uint32_t reg  = (intid >> 5) * 4U;
+    uint32_t mask = 1U << (intid & 31U);
+
+    /* 1. Disable SPI and wait for Distributor Register Write Pending (RWP) to settle */
+    mmio_write32(gicd_va, 0x0180U + reg, mask); /* GICD_ICENABLER */
+    sm8550_gic_wait_rwp(gicd_va);
+
+    /* 2. Ensure Group 1 Non-Secure */
+    uint32_t grp = mmio_read32(gicd_va, 0x0080U + reg);
+    if ((grp & mask) == 0U)
+        mmio_write32(gicd_va, 0x0080U + reg, grp | mask);
+
+    /* 3. Ensure Level-sensitive (0b00) in GICD_ICFGR */
+    uint32_t creg = (intid >> 4) * 4U;
+    uint32_t csh  = (intid & 15U) * 2U;
+    uint32_t icfg = mmio_read32(gicd_va, 0x0C00U + creg);
+    if (((icfg >> csh) & 3U) != 0U)
+        mmio_write32(gicd_va, 0x0C00U + creg, icfg & ~(3U << csh));
+
+    /* 4. Unmask priority if raised to >= 0xF0 */
+    uint32_t preg = (intid & ~3U);
+    uint32_t psh  = (intid & 3U) * 8U;
+    uint32_t prw  = mmio_read32(gicd_va, 0x0400U + preg);
+    uint32_t curp = (prw >> psh) & 0xFFU;
+    if (curp >= 0xF0U) {
+        uint32_t target_p = (saved_prio > 0U && saved_prio < 0xF0U) ? saved_prio : 0x80U;
+        prw = (prw & ~(0xFFU << psh)) | (target_p << psh);
+        mmio_write32(gicd_va, 0x0400U + preg, prw);
+    }
+
+    /* 5. Clear stale distributor pending latch (level-high input will immediately re-assert) */
+    mmio_write32(gicd_va, 0x0280U + reg, mask); /* GICD_ICPENDR */
+
+    /* 6. Route GICD_IROUTER[intid] to guaranteed-online CPU 0 (MPIDR=0x0, IRM=0).
+     *    If already routed to CPU 0 and still wedged, bounce through current live PE MPIDR. */
+    uint32_t roff = 0x6000U + intid * 8U;
+    uint64_t cur_rt = ((uint64_t)mmio_read32(gicd_va, roff + 4U) << 32) |
+                      (uint64_t)mmio_read32(gicd_va, roff);
+    uint64_t target_rt = 0ULL; /* CPU 0 (mpidr=0x0, IRM=0) */
+    if (cur_rt == 0ULL) {
+        uint64_t cur_mpidr = 0ULL;
+        __asm__ volatile("mrs %0, mpidr_el1" : "=r"(cur_mpidr));
+        target_rt = cur_mpidr & 0x000000FF00FFFFFFULL;
+    }
+    mmio_write32(gicd_va, roff,      (uint32_t)(target_rt & 0xFFFFFFFFULL));
+    mmio_write32(gicd_va, roff + 4U, (uint32_t)(target_rt >> 32));
+    sm8550_gic_wait_rwp(gicd_va);
+
+    /* 7. Re-enable SPI */
+    mmio_write32(gicd_va, 0x0100U + reg, mask); /* GICD_ISENABLER */
     (void)mmio_read32(gicd_va, 0x0100U + reg);
     __asm__ volatile("dsb sy" ::: "memory");
 }
