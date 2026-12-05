@@ -1,5 +1,8 @@
 # SM8550Kit
 
+> [!CAUTION]
+> **分发声明：请勿将本项目及其发布文件发布或转载至酷安，严禁使用任何中国的网盘进行分发。**
+
 Shared Qualcomm SM8550 (Kailua) Windows 11 ARM64 kernel driver platform kit and cross-compilation toolchain for [`SharkyWoA/SharkyWoA-sheng`](https://github.com/SharkyWoA/SharkyWoA-sheng).
 
 ## Contents
