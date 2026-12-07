@@ -353,7 +353,7 @@ def sign_cat(ctl_der: bytes, cert_pem: Path, key_pem: Path, out_cat: Path) -> No
 
 def parse_inf_hwids(inf_path: Path) -> list[str]:
     hwids = []
-    prefixes = ("ACPI\\", "PCI\\", "HID\\", "USB\\", "ROOT\\", "SWD\\", "BTH\\")
+    prefixes = ("ACPI\\", "PCI\\", "HID\\", "USB\\", "ROOT\\", "SWD\\", "BTH\\", "NANO8030\\")
     for line in inf_path.read_text(errors="replace").splitlines():
         s = line.strip()
         if not s or s.startswith(";"):

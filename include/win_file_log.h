@@ -40,22 +40,33 @@ static inline void ws_append_i64(char *dst, size_t cap, size_t *pos, int64_t v) 
     }
 }
 
+#ifndef WS_LOG_MAX_BYTES
+#define WS_LOG_MAX_BYTES (64U * 1024U)
+#endif
+
 static inline void ws_log_write(const WCHAR *path, const char *msg) {
     UNICODE_STRING us;
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
     HANDLE h = NULL;
+    ULONG len = (ULONG)ws_strlen(msg);
+    if (len == 0U) return;
     RtlInitUnicodeString(&us, path);
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    /* 0x00000080UL = FILE_READ_ATTRIBUTES so ZwQueryInformationFile can enforce WS_LOG_MAX_BYTES */
     NTSTATUS st = ZwCreateFile(
-        &h, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &iosb, NULL,
+        &h, FILE_APPEND_DATA | 0x00000080UL | SYNCHRONIZE, &oa, &iosb, NULL,
         FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
         FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH, NULL, 0);
     if (!NT_SUCCESS(st) || !h) return;
-    ULONG len = (ULONG)ws_strlen(msg);
-    if (len > 0) {
-        ZwWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)msg, len, NULL, NULL);
+    FILE_STANDARD_INFORMATION fsi;
+    for (size_t i = 0; i < sizeof(fsi); i++) ((uint8_t *)&fsi)[i] = 0;
+    if (NT_SUCCESS(ZwQueryInformationFile(h, &iosb, &fsi, sizeof(fsi), FileStandardInformation)) &&
+        fsi.EndOfFile.QuadPart >= (LONGLONG)WS_LOG_MAX_BYTES) {
+        ZwClose(h);
+        return;
     }
+    ZwWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)msg, len, NULL, NULL);
     ZwClose(h);
 }
 

@@ -291,3 +291,52 @@ static inline void sm8550_gic_spi_heal_stuck(volatile void *gicd_va, uint32_t in
     (void)mmio_read32(gicd_va, 0x0100U + reg);
     __asm__ volatile("dsb sy" ::: "memory");
 }
+
+/* Edge-triggered GIC-600 MSI SPI self-heal (e.g. SM8550 PCIe0 GIC_MSI_FRAME SPIs 800..831).
+ * Preserves edge-triggered ICFGR (0b10) and Group 1 NS, clears the wedged Distributor pending
+ * latch, refreshes IROUTER to boot CPU 0, re-enables the SPI, and re-injects the lost edge
+ * via GICD_ISPENDR so the MSI consumer ISR runs immediately to drain its hardware ring. */
+static inline void sm8550_gic_msi_heal_stuck(volatile void *gicd_va, uint32_t intid) {
+    if (!gicd_va || intid < 32U || intid >= 1020U) return;
+    uint32_t reg  = (intid >> 5) * 4U;
+    uint32_t mask = 1U << (intid & 31U);
+
+    /* 1. Disable SPI and wait RWP */
+    mmio_write32(gicd_va, 0x0180U + reg, mask); /* GICD_ICENABLER */
+    sm8550_gic_wait_rwp(gicd_va);
+
+    /* 2. Ensure Group 1 Non-Secure & Edge-Triggered (0b10) */
+    uint32_t grp = mmio_read32(gicd_va, 0x0080U + reg);
+    if ((grp & mask) == 0U)
+        mmio_write32(gicd_va, 0x0080U + reg, grp | mask);
+    uint32_t creg = (intid >> 4) * 4U;
+    uint32_t csh  = (intid & 15U) * 2U;
+    uint32_t icfg = mmio_read32(gicd_va, 0x0C00U + creg);
+    if (((icfg >> csh) & 3U) != 2U)
+        mmio_write32(gicd_va, 0x0C00U + creg, (icfg & ~(3U << csh)) | (2U << csh));
+
+    /* 3. Clear wedged Distributor pending latch */
+    mmio_write32(gicd_va, 0x0280U + reg, mask); /* GICD_ICPENDR */
+    sm8550_gic_wait_rwp(gicd_va);
+
+    /* 4. Bounce GICD_IROUTER through current online PE (or IRM=1) then anchor back to boot CPU 0
+     *    so GIC-600 Distributor->Redistributor forwarding drops any stale wedged pending state. */
+    uint32_t roff = 0x6000U + intid * 8U;
+    uint64_t cur_mpidr = 0ULL;
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(cur_mpidr));
+    uint64_t bounce_rt = cur_mpidr & 0x000000FF00FFFFFFULL;
+    if (bounce_rt == 0ULL) bounce_rt = 0x0000000080000000ULL; /* IRM=1 fallback if running on CPU0 */
+    mmio_write32(gicd_va, roff,      (uint32_t)(bounce_rt & 0xFFFFFFFFULL));
+    mmio_write32(gicd_va, roff + 4U, (uint32_t)(bounce_rt >> 32));
+    sm8550_gic_wait_rwp(gicd_va);
+    mmio_write32(gicd_va, roff,      0U);
+    mmio_write32(gicd_va, roff + 4U, 0U);
+    sm8550_gic_wait_rwp(gicd_va);
+
+    /* 5. Re-enable SPI and re-inject the lost MSI edge */
+    mmio_write32(gicd_va, 0x0100U + reg, mask); /* GICD_ISENABLER */
+    sm8550_gic_wait_rwp(gicd_va);
+    mmio_write32(gicd_va, 0x0200U + reg, mask); /* GICD_ISPENDR */
+    (void)mmio_read32(gicd_va, 0x0200U + reg);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
