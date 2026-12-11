@@ -87,14 +87,14 @@ def der_ctx(num: int, val: bytes, constructed: bool = True) -> bytes:
     return der_tlv(tag, val)
 
 
-def pe_authenticode_sha256(path: Path) -> bytes:
-    """Compute Authenticode SHA-256 image digest of a PE32/PE32+ file (RFC/MS PECOFF spec)."""
+def pe_authenticode_digest(path: Path, algo: str = "sha256") -> bytes:
+    """Compute Authenticode image digest (sha256 or sha1) of a PE32/PE32+ file (MS PECOFF spec)."""
     data = path.read_bytes()
     if len(data) < 0x40 or data[:2] != b"MZ":
-        return hashlib.sha256(data).digest()
+        return hashlib.new(algo, data).digest()
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     if data[pe:pe + 4] != b"PE\x00\x00":
-        return hashlib.sha256(data).digest()
+        return hashlib.new(algo, data).digest()
     opt = pe + 24
     magic = struct.unpack_from("<H", data, opt)[0]
     checksum_off = opt + 64
@@ -103,14 +103,14 @@ def pe_authenticode_sha256(path: Path) -> bytes:
     elif magic == 0x10B:  # PE32
         dd_off = opt + 96
     else:
-        return hashlib.sha256(data).digest()
+        return hashlib.new(algo, data).digest()
     cert_dd_off = dd_off + 4 * 8
     cert_off, cert_sz = struct.unpack_from("<II", data, cert_dd_off)
     num_sec = struct.unpack_from("<H", data, pe + 6)[0]
     opt_sz = struct.unpack_from("<H", data, pe + 20)[0]
     size_of_headers = struct.unpack_from("<I", data, opt + 60)[0]
 
-    h = hashlib.sha256()
+    h = hashlib.new(algo)
     # 1. Hash from 0 to checksum
     h.update(data[:checksum_off])
     # 2. Skip 4-byte checksum, hash to cert directory entry
@@ -137,6 +137,10 @@ def pe_authenticode_sha256(path: Path) -> bytes:
     if end_excl_cert > sum_hashed:
         h.update(data[sum_hashed:end_excl_cert])
     return h.digest()
+
+
+def pe_authenticode_sha256(path: Path) -> bytes:
+    return pe_authenticode_digest(path, "sha256")
 
 
 def utf16le_nul(s: str) -> bytes:
@@ -205,15 +209,24 @@ def build_ctl(pkg_dir: Path, files: list[Path], hwids: list[str]) -> bytes:
     entry_pairs: list[tuple[bytes, bytes]] = []
     for f in sorted(files, key=lambda p: p.name.lower()):
         is_pe = f.suffix.lower() in (".sys", ".dll", ".exe")
-        digest = pe_authenticode_sha256(f) if is_pe else hashlib.sha256(f.read_bytes()).digest()
-        subj_id = digest
-        attrs = [
+        digest256 = pe_authenticode_digest(f, "sha256") if is_pe else hashlib.sha256(f.read_bytes()).digest()
+        digest1 = pe_authenticode_digest(f, "sha1") if is_pe else hashlib.sha1(f.read_bytes()).digest()
+        # Catalog v2 requires BOTH SHA-256 (WHQL / modern verifier) and SHA-1 (Authenticode TrustedPublisher
+        # verifier used by pnputil / DriverStore import on test-signed drivers) TrustedSubject entries!
+        attrs256 = [
             make_memberinfo2_attr(is_pe),
+            make_namevalue_attr("FilePath", 0x10010001, utf16le_nul(f.name)),
             make_namevalue_attr("OSAttr", 0x10010001, utf16le_nul("2:10.0")),
             make_namevalue_attr("File", 0x10010001, utf16le_nul(f.name.lower())),
-            make_spc_indirect_data_attr(is_pe, digest),
+            make_spc_indirect_data_attr(is_pe, digest256),
         ]
-        entry_pairs.append((subj_id, der_seq([der_oct(subj_id), der_set(attrs)])))
+        entry_pairs.append((digest256, der_seq([der_oct(digest256), der_set(attrs256)])))
+
+        attrs1 = [
+            make_memberinfo2_attr(is_pe),
+            make_namevalue_attr("FilePath", 0x10010001, utf16le_nul(f.name)),
+        ]
+        entry_pairs.append((digest1, der_seq([der_oct(digest1), der_set(attrs1)])))
 
     # CRITICAL: Windows CertFindSubjectInCTL binary-searches TrustedSubjects sorted ascending by raw SubjectIdentifier!
     entry_pairs.sort(key=lambda pair: pair[0])
